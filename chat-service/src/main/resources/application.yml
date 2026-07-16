@@ -1,0 +1,39 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: chat-service
+
+  datasource:
+    url: jdbc:postgresql://localhost:5433/aishield
+    username: aishield
+    password: aishield123
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+  data:
+    mongodb:
+      host: localhost
+      port: 27017
+      database: aishield_chat
+
+ollama:
+  base-url: http://localhost:11434
+  embedding-model: nomic-embed-text
+  chat-model: llama3.2:1b
+
+rag:
+  top-k: 5
+  confidence-threshold: 0.7
+
+logging:
+  level:
+    com.aishield: DEBUG

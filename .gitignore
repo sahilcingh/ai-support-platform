@@ -1,0 +1,24 @@
+# Maven build output
+target/
+*.iml
+
+# IntelliJ IDEA
+.idea/
+*.iws
+*.ipr
+
+# Node
+node_modules/
+react-dashboard/dist/
+react-dashboard/.vite/
+package-lock.json
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
