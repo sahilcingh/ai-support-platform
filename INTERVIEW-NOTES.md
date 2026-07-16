@@ -508,5 +508,138 @@ Gateway routed `/api/auth/**` but auth-service controller was at `/api/v1/auth`.
 
 ---
 
-*Last updated: Phase 05 (API Gateway) ✅ COMPLETE*
-*Next: React Dashboard, Flutter App, AWS*
+---
+
+## "What Problems Did You Face While Building This Project?"
+
+This is one of the most common interview questions for project-based rounds. Below are the real problems hit during development — each one is a complete story with symptoms, root cause, and fix.
+
+---
+
+### Problem 1: Port Conflict — PostgreSQL wouldn't connect
+
+**Symptom:** Auth service started but threw `password authentication failed for user "aishield"` even with correct credentials.
+
+**What I tried first:** Changed pg_hba.conf to `trust` mode — still failed.
+
+**Root cause:** My Windows machine already had PostgreSQL running on port 5432. Docker was trying to map to the same port. The application was actually connecting to the *local* Windows PostgreSQL, not the Docker container — and that database had no `aishield` user.
+
+**Fix:** Changed Docker PostgreSQL to port 5433 in `docker-compose.yml` and updated all `application.yml` datasource URLs to use port 5433.
+
+**Lesson:** Always check if a port is already in use before assuming a service is misconfigured. `netstat -ano | findstr :5432` would have shown this immediately.
+
+---
+
+### Problem 2: Spring AI dependency not available on Maven Central
+
+**Symptom:** `mvn spring-boot:run` failed with `401 Unauthorized` trying to download Spring AI from `repo.spring.io`. When I removed that repository, Maven couldn't find the artifacts at all.
+
+**Root cause:** Spring AI was hosted on a Spring milestone repository that requires authentication. It was not available on Maven Central at that time.
+
+**Fix:** Removed Spring AI entirely. Replaced it with direct `RestTemplate` calls to Ollama's REST API (`/api/embeddings` and `/api/generate`). This was actually a better design — fewer dependencies, and the code is simpler to explain in an interview.
+
+**Lesson:** External dependencies hosted outside Maven Central can be unreliable. A direct HTTP call to a well-documented REST API is often cleaner than a heavyweight SDK.
+
+---
+
+### Problem 3: Lombok @Builder silently ignored field initializers
+
+**Symptom:** Every registered user had `enabled = false` in the database, causing login to fail with "account disabled."
+
+**Root cause:** The `User` entity had:
+```java
+private boolean enabled = true;
+```
+Lombok's `@Builder` ignores field initializers unless you explicitly annotate them with `@Builder.Default`. The builder was setting `enabled` to `false` (Java's default for `boolean`).
+
+**Fix:**
+```java
+@Builder.Default
+private boolean enabled = true;
+```
+
+**Lesson:** Lombok's `@Builder` is not equivalent to calling `new User()`. It bypasses field initializers. Any field with a non-zero default MUST have `@Builder.Default` when using `@Builder`.
+
+---
+
+### Problem 4: Documents stuck in PENDING — Hibernate can't bind String to vector type
+
+**Symptom:** Documents were uploaded successfully (HTTP 202), Kafka consumed the event, Tika extracted text, but the document status never changed from PENDING. No ERROR in logs.
+
+**Root cause:** The `DocumentChunk` entity had `@Column(columnDefinition = "vector(768)")`. When JPA generated the `INSERT` prepared statement, it used a JDBC `?` placeholder. PostgreSQL couldn't implicitly cast the JDBC string parameter to `vector` type — the driver threw a type mismatch exception *inside* the Kafka listener, which was silently swallowed.
+
+**Fix:** Changed the column definition to `TEXT`. The embedding is stored as the string `"[0.1, 0.2, ...]"`. In the similarity search query, it's explicitly cast: `embedding::vector <-> CAST(:embedding AS vector)`.
+
+**Lesson:** PostgreSQL pgvector doesn't support implicit JDBC type binding for the `vector` type. Store as TEXT, cast at query time. This is a known limitation not documented in most pgvector tutorials.
+
+---
+
+### Problem 5: @Transactional on @KafkaListener killed error handling
+
+**Symptom:** When Ollama was down, documents stayed permanently PENDING instead of showing FAILED. The catch block that saved the FAILED status was running (log confirmed it), but the database never updated.
+
+**Root cause:** The `processDocument` method had `@Transactional`. When an exception occurred during the Ollama HTTP call, JPA marked the entire transaction for rollback — including the catch block's `document.setStatus(FAILED)` save. So even though the code ran, the DB write was rolled back.
+
+**Fix:** Removed `@Transactional` from the `@KafkaListener` method. Each `documentRepository.save()` call is now its own auto-commit operation.
+
+**Lesson:** Never put `@Transactional` on a `@KafkaListener` that makes external HTTP calls. The transaction boundary should never span I/O to external systems. If the external call fails, you want the DB update in the catch block to succeed independently.
+
+---
+
+### Problem 6: MongoDB authentication failure after container restart
+
+**Symptom:** Chat service threw `MongoCommandException: Authentication failed` on every request, even though `MONGO_INITDB_ROOT_USERNAME` and `MONGO_INITDB_ROOT_PASSWORD` were set in `docker-compose.yml`.
+
+**Root cause:** Docker's `MONGO_INITDB_*` variables only run once — during the very first container initialization on a fresh volume. Since the MongoDB volume had been created earlier (in a previous session without those vars set), MongoDB started without authentication and the credentials were never applied. The volume persisted across container restarts, so re-creating just the container didn't help.
+
+**Fix:** Deleted the MongoDB Docker volume (`docker volume rm infra_mongodb_data`) and recreated the container. For simplicity in local development, removed MongoDB authentication entirely.
+
+**Lesson:** Docker init scripts and environment-based initialization only run on fresh volumes. If you change init configuration, always wipe the volume too.
+
+---
+
+### Problem 7: JWT signature mismatch between Auth Service and API Gateway
+
+**Symptom:** After logging in through the browser (port 8080), every API request returned 401. Gateway logs showed `JWT signature does not match locally computed signature`.
+
+**Root cause:** The auth-service decoded the JWT secret using `HexFormat.of().parseHex(secret)` — treating the secret string as hex-encoded bytes. The gateway used `secret.getBytes(StandardCharsets.UTF_8)` — treating the same string as plain text. These produce completely different byte arrays, so the HMAC signatures never matched even though both used the same secret string from config.
+
+**Fix:** Updated the gateway filter to use `HexFormat.of().parseHex(jwtSecret)` to match auth-service's key derivation exactly.
+
+**Lesson:** When sharing a cryptographic secret across services, the key derivation logic must be identical — not just the secret value. A mismatch in encoding (hex vs UTF-8 bytes) produces completely different keys and is not obvious from the config.
+
+---
+
+### Problem 8: CORS blocking all browser requests to the gateway
+
+**Symptom:** Login from the React app (localhost:5173) to the gateway (localhost:8080) failed with a network error. The browser console showed a CORS preflight `OPTIONS` request being blocked.
+
+**Root cause:** Browsers enforce the same-origin policy. Any request from one origin (5173) to another (8080) first sends an `OPTIONS` preflight to ask if cross-origin requests are allowed. The gateway wasn't handling OPTIONS requests, so the browser blocked the actual request before it was even sent.
+
+**Fix:** Added `globalcors` configuration to the gateway's `application.yml`:
+```yaml
+spring.cloud.gateway.globalcors.corsConfigurations:
+  '[/**]':
+    allowedOrigins: "http://localhost:5173"
+    allowedMethods: "*"
+    allowedHeaders: "*"
+```
+
+**Lesson:** CORS is a browser security feature. It only applies to browser-initiated requests — Postman and curl are unaffected. Always configure CORS at the gateway/entry point rather than on each individual service.
+
+---
+
+### Problem 9: Gateway route path didn't match controller path
+
+**Symptom:** Login through the gateway returned 403 Forbidden. Direct call to auth-service on port 8081 worked fine.
+
+**Root cause:** The gateway route predicate was `Path=/api/auth/**` but the `AuthController` was mapped to `@RequestMapping("/api/v1/auth")`. The gateway forwarded the request to the right service but the wrong path — Spring Security in auth-service blocked it because the path didn't match the `permitAll()` rule for `/api/v1/auth/**`.
+
+**Fix:** Updated gateway route predicate to `Path=/api/v1/auth/**`.
+
+**Lesson:** When using an API gateway, keep a consistent URL versioning strategy (`/api/v1/...`) across all services and make sure the gateway predicates exactly match the controller paths.
+
+---
+
+*Last updated: Phase 05 (API Gateway) ✅ COMPLETE + Problems Faced section added*
+*Next: Flutter App, AWS*
