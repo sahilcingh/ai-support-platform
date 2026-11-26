@@ -1,0 +1,40 @@
+# Evaluation set. Run with the simulator active, so ingestion-group is lagging.
+#
+# expected_tools: tools that MUST be called to answer correctly (extra calls are allowed
+#                 but reported). For lag questions only get_consumer_lag is required,
+#                 because the agent may discover groups via cluster_health or
+#                 list_consumer_groups first; both routes are valid.
+# expected_source: a runbook that should be among the retrieved sources (optional).
+
+- question: "Which consumer groups are lagging?"
+  expected_tools: [get_consumer_lag]
+  expected_source: 01-high-consumer-lag.md
+
+- question: "Why are uploaded documents stuck in PENDING?"
+  expected_tools: [get_consumer_lag]
+  expected_source: 07-document-ingestion-lag.md
+
+- question: "Show the lag of ingestion-group for each partition."
+  expected_tools: [get_consumer_lag]
+
+- question: "Is analytics-group keeping up with chat.events?"
+  expected_tools: [get_consumer_lag]
+
+- question: "Are any partitions under-replicated?"
+  expected_tools: [cluster_health]
+  expected_source: 03-under-replicated-partitions.md
+
+- question: "Give me a health summary of the cluster."
+  expected_tools: [cluster_health]
+
+- question: "Which topics exist and how many partitions does each have?"
+  expected_tools: [list_topics]
+
+- question: "Describe the doc.ingestion topic: partition leaders and in-sync replicas."
+  expected_tools: [describe_topic]
+
+- question: "List all consumer groups and their states."
+  expected_tools: [list_consumer_groups]
+
+- question: "How many brokers are in the cluster and which one is the controller?"
+  expected_tools: [cluster_health]

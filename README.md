@@ -15,6 +15,8 @@ API Gateway :8080  ──── JWT Validation (jjwt)
         └──► Chat Service     :8083  ──► MongoDB (sessions) + pgvector (RAG)
 
 Ollama :11434  ── nomic-embed-text (embeddings) + llama3.2:1b (chat)
+
+Ops Assistant (ops-assistant/) ──► Kafka (read-only) + runbooks (Chroma RAG) + Gemini
 ```
 
 ## Tech Stack
@@ -30,6 +32,18 @@ Ollama :11434  ── nomic-embed-text (embeddings) + llama3.2:1b (chat)
 | Document Parsing | Apache Tika 2.9.2 |
 | Frontend | React 18, Vite, Axios, React Router |
 | Infrastructure | Docker Compose |
+| Ops AI agent | Python 3.12, LangGraph, Gemini, Chroma, confluent-kafka, FastAPI, Streamlit |
+
+## Ops Assistant: AI agent for the Kafka pipeline
+
+[`ops-assistant/`](ops-assistant/) adds an AI operations agent for this platform's document ingestion pipeline. Ask *"Why are uploaded documents stuck in PENDING?"* and it:
+
+- reads live consumer-group lag and partition health through **read-only** Kafka tools,
+- finds that `ingestion-group` is lagging on `doc.ingestion` because one `@KafkaListener` thread owns all 3 partitions (default concurrency of 1),
+- grounds its explanation in runbooks retrieved with RAG, including one written for this pipeline,
+- passes a guard step that rejects any answer containing numbers not found in the tool output.
+
+Built with LangGraph, Gemini, Chroma, FastAPI and Streamlit, with 28 unit tests and an evaluation harness (10/10 tool selection and 10/10 grounded answers on a 10-question set). See the [Ops Assistant README](ops-assistant/README.md) for the architecture, design decisions and quick start.
 
 ## Key Features
 
@@ -37,6 +51,7 @@ Ollama :11434  ── nomic-embed-text (embeddings) + llama3.2:1b (chat)
 - **Async document pipeline** — upload returns instantly; Kafka delivers work to background consumer
 - **RAG-based Q&A** — pgvector similarity search + Ollama LLM, fully local
 - **Human handoff** — auto-escalates when AI confidence < 70%
+- **AI ops agent** — diagnoses Kafka consumer lag and partition health with LangGraph + RAG over runbooks ([ops-assistant](ops-assistant/))
 - **Stateless JWT auth** — access token (15min) + refresh token (7 days), Redis blocklist for logout
 - **Single entry point** — API Gateway validates JWT once; downstream services trust it
 
